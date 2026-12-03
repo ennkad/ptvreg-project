@@ -28,6 +28,7 @@ dependencies = [
     "pandas>=2.3.3",
     "scikit-optimize>=0.10.2",
     "tqdm>=4.70.1",
+    "matplotlib>=3.9.4",
 ]
 
 [project.optional-dependencies]

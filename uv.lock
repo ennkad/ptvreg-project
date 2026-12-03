@@ -3086,6 +3086,9 @@ name = "ptvreg-torch"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
+    { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
+    { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "nibabel", version = "5.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "nibabel", version = "5.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.10.*'" },
     { name = "nibabel", version = "5.5.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -3123,6 +3126,7 @@ examples = [
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.9.4" },
     { name = "matplotlib", marker = "extra == 'examples'", specifier = ">=3.4" },
     { name = "nibabel", specifier = ">=5.3.3" },
     { name = "nibabel", marker = "extra == 'examples'", specifier = ">=4.0" },

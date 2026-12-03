@@ -59,11 +59,11 @@ def sobel(img, ksize):
     return grad
 
 def downsample(img, landmarks, fx, fy):
-
+    """Returns the resized image (a new array). `landmarks` is scaled IN PLACE."""
     landmarks["X"] *= fx
     landmarks["Y"] *= fy
 
-    return cv2.resize(img, None, fx=fx, fy=fy, interpolation=cv2.INTER_AREA), landmarks
+    return cv2.resize(img, None, fx=fx, fy=fy, interpolation=cv2.INTER_AREA)
 
 
 def preprocess_img(img, landmarks, fx, fy):
@@ -72,7 +72,10 @@ def preprocess_img(img, landmarks, fx, fy):
     img = downsample(img, landmarks, fx, fy)
     return img
 
+# TODO: align_images(mov_img, fix_img) -- stub removed, an empty function body is a SyntaxError
+
 def preprocess_img_V2(img, landmarks, fx, fy, ksize=3):
+    """Returns the preprocessed image (a new array). `landmarks` is scaled IN PLACE."""
     f = img.astype(np.float32)
     gx = cv2.Sobel(f, cv2.CV_32F, 1, 0, ksize=ksize)
     gy = cv2.Sobel(f, cv2.CV_32F, 0, 1, ksize=ksize)
@@ -84,9 +87,14 @@ def preprocess_img_V2(img, landmarks, fx, fy, ksize=3):
     landmarks["Y"] *= fy
 
     mag = np.clip(mag / (np.percentile(mag, 99) + 1e-8), 0, 1)
-    return (mag * 255).astype(np.uint8), landmarks
+    return (mag * 255).astype(np.uint8)
 
 def add_padding(mov, fix, mov_landmarks, fix_landmarks):
+    """Pads mov and fix to the same size.
+
+    Returns (mov, fix): the padded images are new arrays, so they must be returned.
+    mov_landmarks / fix_landmarks are shifted IN PLACE, so they are not returned.
+    """
 
     x_diff, y_diff = mov.shape[1] - fix.shape[1], mov.shape[0] - fix.shape[0]
 
@@ -106,8 +114,7 @@ def add_padding(mov, fix, mov_landmarks, fix_landmarks):
     fix_landmarks["X"] += tleft 
 
     mov_landmarks["Y"] += stop
-    fix_landmarks["Y"] += ttop 
-
+    fix_landmarks["Y"] += ttop
 
     return mov, fix
 
@@ -148,32 +155,33 @@ def compute_tre(diagonal, pts_fix, pts_mov, Tmm, pix_resolution):
     return float(err.norm(dim=-1).median() / diagonal)
 
 
-def data_to_tensors(device, fixed_path, moving_path, fixed_landmarks_path, moving_landmarks_path,
+def data_to_tensors(device, mov_path, fix_path, mov_landmarks_path, fix_landmarks_path,
                     fx, fy):
     dtype = torch.float32
-    ## 3d - ignore 
+    ## 3d - ignore
     # fix_t, fix_nii = load(sys.argv[1], device, dtype)
     # mov_t, _ = load(sys.argv[2], device, dtype)
     # spacing = tuple(float(z) for z in fix_nii.header.get_zooms()[:3])
 
-    # 2d overwrite 
-    fix_img, fix_landmarks = load_data(fixed_path, fixed_landmarks_path)
-    mov_img, mov_landmarks = load_data(moving_path, moving_landmarks_path)
+    # 2d overwrite
+    mov_img, mov_landmarks = load_data(mov_path, mov_landmarks_path)
+    fix_img, fix_landmarks = load_data(fix_path, fix_landmarks_path)
 
     truncated, mov_landmarks, fix_landmarks = truncate_landmarks(mov_landmarks, fix_landmarks)
 
     # ------- Preprocessing ---------
-    fix_img, fix_landmarks = preprocess_img_V2(fix_img, fix_landmarks, fx, fy)
-    cv2.imwrite("fix_img.jpg", fix_img)
+    # Images come back as new arrays; the landmark DataFrames are modified in place.
+    mov_img = preprocess_img_V2(mov_img, mov_landmarks, fx, fy)
+    #cv2.imwrite("mov_img.jpg", mov_img)
 
-    mov_img, mov_landmarks = preprocess_img_V2(mov_img, mov_landmarks, fx, fy)
-    cv2.imwrite("mov_img.jpg", mov_img)
+    fix_img = preprocess_img_V2(fix_img, fix_landmarks, fx, fy)
+    #cv2.imwrite("fix_img.jpg", fix_img)
 
-    fix_img, mov_img = add_padding(fix_img, mov_img, fix_landmarks, mov_landmarks)
+    mov_img, fix_img = add_padding(mov_img, fix_img, mov_landmarks, fix_landmarks)
 
     # ------ Create tensor ---------
-    fix_t_tens = img_to_tensor(fix_img, device, dtype)
     mov_t_tens = img_to_tensor(mov_img, device, dtype)
+    fix_t_tens = img_to_tensor(fix_img, device, dtype)
     return truncated, mov_t_tens, fix_t_tens, mov_landmarks, fix_landmarks
 
 
@@ -185,10 +193,10 @@ def compute_metric(diagonal, opts, mov_t_tens, fix_t_tens, mov_landmarks, fix_la
     pts_fix = torch.tensor(fix_landmarks[["Y", "X"]].to_numpy(), dtype=torch.float32)  # (N, 2)
 
     spacing = opts["pix_resolution"]
-    tre = compute_tre(diagonal, pts_fix, pts_mov, disp_mm, pix_resolution=spacing)
+    tre = compute_tre(diagonal, pts_fix, pts_mov, disp_mm, pix_resolution=spacing) 
 
     voldef_img = tensor_to_img(_voldef)
-    cv2.imwrite("voldef.jpg", voldef_img)
+    #cv2.imwrite("voldef.jpg", voldef_img)
 
     disp = disp_mm[0].detach().cpu().numpy().astype(np.float32)
     for ax in range(2):
@@ -203,10 +211,10 @@ def objective_function(params, fx, fy, training_df, device, run_iter):
     for _, row in tqdm(training_df.iterrows(), total=len(training_df), desc="Processing"):
         start_time = time.perf_counter()
 
-        fixed = row.loc["Target image"]
-        fix_landmarks = row.loc["Target landmarks"]
-        moving = row.loc["Source image"]
-        mov_landmarks = row.loc["Source landmarks"]
+        mov_path = row.loc["Source image"]
+        mov_landmarks_path = row.loc["Source landmarks"]
+        fix_path = row.loc["Target image"]
+        fix_landmarks_path = row.loc["Target landmarks"]
         diagonal = row.loc["Image diagonal [pixels]"]
 
         diagonal_scaled = diagonal * fx
@@ -214,13 +222,13 @@ def objective_function(params, fx, fy, training_df, device, run_iter):
         k, w, lamb = int(params[0]), float(params[1]), float(params[2])
         opts = {
         "pix_resolution": (1.0, 1.0),
-        "grid_spacing": [k,k],#[8, 8], #k
+        "grid_spacing": [k, k],
         "cp_refinements": 1,
         "k_down": 0.7,
-        "metric": "lcc", # try lcc or mi and choose the best one :)
-        "metric_param": (w, w, w),#(2.1, 2.1, 2.1), #w
+        "metric": "lcc",
+        "metric_param": (w, w, w),
         "scale_metric_param": True,
-        "isoTV": lamb,#0.11, #regularization
+        "isoTV": lamb,
         "csqrt": 5e-3,
         "border_mask": 5,
         "opt_method": "admm",
@@ -230,21 +238,20 @@ def objective_function(params, fx, fy, training_df, device, run_iter):
         "verbose": False,
         "track_progress": False}
 
-        truncated, mov_t_tens, fix_t_tens, mov_landmarks, fix_landmarks = data_to_tensors(device, fixed, moving, fix_landmarks, mov_landmarks, fx, fy)
-#(#opts, mov_t_tens, fix_t_tens, mov_landmarks, fix_landmarks):
-        rTRE, infos = compute_metric(diagonal_scaled, opts, mov_t_tens, fix_t_tens, mov_landmarks, fix_landmarks) # params? 
+        truncated, mov_t_tens, fix_t_tens, mov_landmarks, fix_landmarks = data_to_tensors(
+            device, mov_path, fix_path, mov_landmarks_path, fix_landmarks_path, fx, fy)
+        rTRE, infos = compute_metric(diagonal_scaled, opts, mov_t_tens, fix_t_tens, mov_landmarks, fix_landmarks)
 
         elapsed = time.perf_counter() - start_time
 
         out_row = {
-        "source": moving,
-        "target": fixed,
+        "source": mov_path,
+        "target": fix_path,
         "truncated": truncated,
         "rTRE": rTRE,
         "total_loss_norm": infos.total_loss_norm,
         "elapsed_seconds": round(elapsed, 2),
         "elapsed_readable": str(timedelta(seconds=elapsed))}
-        #print(out_row)
         out_rows.append(out_row)
 
     out_df = pd.DataFrame(out_rows, columns=["source", "target", "truncated", "rTRE", "total_loss_norm", "elapsed_seconds", "elapsed_readable"])
@@ -285,7 +292,7 @@ def main():
     print(f"device = {device}")
 
     training_df = load_training_csv("dataset_medium.csv")
-    training_df = filter_training_data(training_df, 8)
+    training_df = filter_training_data(training_df, n_pairs=40)
     if training_df["status"].unique() == "training":
         print(f"Successfully loaded training dataset. ({training_df.shape[0]} rows)")
 
@@ -296,15 +303,15 @@ def main():
     out_df = pd.DataFrame(columns=['Source landmarks', 'Target landmarks', 'rTRE']) 
 
     space = [
-        Integer(4, 32, name="k"),
+        Integer(4, 64, name="k"),
         Real(1, 10, name="w"),
-        Real(1e-4, 10.0, prior="log-uniform", name="lamb")
+        Real(1e-4, 10.0, prior="log-uniform", name="lamb"),
     ]
-    
-    run_iter = 0
-    n_calls = 4
 
-    fx, fy = (0.05, 0.05)
+    run_iter = 0
+    n_calls = 100
+
+    fx, fy = (0.2, 0.2)
     def objective(params):
         nonlocal run_iter
         print(f"BO Run: {run_iter+1}/{n_calls}")
@@ -316,12 +323,13 @@ def main():
         objective,
         space,
         n_calls=n_calls,
-        n_initial_points=2,
-        random_state=0,
+        n_initial_points=10,
+        random_state=1,
     )
 
     print("Bayesian optimization done:")
     print(f"Params: {res.x}, rTRE: {res.fun}")
+
     return 0 
 
 if __name__ == "__main__":
